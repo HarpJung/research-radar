@@ -13,7 +13,7 @@ Research Radar is a small web app for researchers and policy students working in
 3. **New working papers**: the newest NBER and SSRN working papers on the topic, which often circulate long before the journal version. SSRN papers are shown only if at least one author has published in the listed journals.
 4. **Shared on Bluesky**: links (news reports, papers, policy reports) that people shared in public Bluesky posts about the topic over the last 30 days, ranked by how many accounts shared them.
 
-Or choose **All fields** (the default) to skip the home field: lists 1 and 2 become a single list, **From all fields**, which searches every field's journals together and labels each paper with its field.
+Or choose **All fields** (the default) to skip the home field: lists 1 and 2 become a single list, **From all fields**, which searches every field's journals together and labels each paper with its field. This view puts the working papers and the Bluesky links first and the journal list last.
 
 ## Try it
 

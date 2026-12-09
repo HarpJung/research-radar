@@ -975,29 +975,33 @@
           }),
         ];
 
-    els.sections.replaceChildren(
-      ...journalSections,
-      renderSection({
-        id: "working-papers",
-        dotField: "nber",
-        title: "New working papers",
-        sub: SSRN
-          ? `NBER and SSRN (SSRN only from authors who have published in the listed journals)${ssrnFailed ? "; SSRN didn't load this time" : ""}`
-          : "NBER · research that often circulates before journal publication",
-        result: wpResult,
-        items: wps,
-        showField: false,
-        workingPaper: true,
-        limit: SSRN ? 6 : 4,
-        empty: `No matching ${wpSources} in this window.`,
-      })
-    );
+    const workingPapers = renderSection({
+      id: "working-papers",
+      dotField: "nber",
+      title: "New working papers",
+      sub: SSRN
+        ? `NBER and SSRN (SSRN only from authors who have published in the listed journals)${ssrnFailed ? "; SSRN didn't load this time" : ""}`
+        : "NBER · research that often circulates before journal publication",
+      result: wpResult,
+      items: wps,
+      showField: false,
+      workingPaper: true,
+      limit: SSRN ? 6 : 4,
+      empty: `No matching ${wpSources} in this window.`,
+    });
 
     // Bluesky loads separately (it's free and needs no key), so the paper lists never wait for it.
+    let bluesky = null;
     if (BSKY) {
       if (bskyState.query !== d.query || bskyState.status === "error") startBluesky(d.query);
-      els.sections.append(el("div", { id: "bsky-slot" }, renderBlueskySection()));
+      bluesky = el("div", { id: "bsky-slot" }, renderBlueskySection());
     }
+
+    // All fields shows the newest work first: working papers, then what people share, then journals.
+    const order = allFields
+      ? [workingPapers, bluesky, ...journalSections]
+      : [...journalSections, workingPapers, bluesky];
+    els.sections.replaceChildren(...order.filter(Boolean));
   }
 
   // Alternate NBER and SSRN so neither source crowds out the other; weaker matches go last.
