@@ -21,7 +21,8 @@
   const SSRN_SELECT =
     "id,doi,title,publication_date,created_date,type,authorships,primary_location," +
     "abstract_inverted_index,open_access,cited_by_count,relevance_score";
-  const PER_PAGE = { home: 12, neighbors: 12, workingPapers: 6, ssrn: 50 };
+  const PER_PAGE = { home: 12, neighbors: 12, all: 24, workingPapers: 6, ssrn: 50 };
+  const ALL = "all"; // the "All fields" choice: every field's journals searched as one list
   const MONTH_OPTIONS = ["3", "6", "12", "24"];
   const CACHE_PREFIX = "radar.v3:";
   const CACHE_MS = 12 * 60 * 60 * 1000;
@@ -403,7 +404,8 @@
     const params = new URLSearchParams({
       "query.bibliographic": query,
       filter: filter.join(","),
-      rows: prefix ? "20" : "40",
+      // About three candidates per paper kept, since many fail the every-keyword test below.
+      rows: String(prefix ? 20 : Math.max(40, keep * 3)),
       select: CROSSREF_SELECT,
     });
     const json = await withTimeout(crossrefGet(params, signal), 12000);
@@ -491,11 +493,15 @@
     showLoading(`Scanning ${totalJournals} journals plus ${wpSources} for “${query}”…`);
     setBusy(true);
     const key = (store.get(KEY_STORAGE) || "").trim();
-    const jobs = [
-      ["home", () => fetchSection(query, idsFor(field), since, true, PER_PAGE.home, key, signal)],
-      ["neighbors", () => fetchSection(query, idsExcept(field), since, true, PER_PAGE.neighbors, key, signal)],
-      ["workingPapers", () => fetchSection(query, CFG.workingPapers.ids, since, false, PER_PAGE.workingPapers, key, signal)],
-    ];
+    const allFields = field === ALL;
+    // "All fields": one search across every field's journals. Otherwise: your field, then the others.
+    const jobs = allFields
+      ? [["all", () => fetchSection(query, trustedIds, since, true, PER_PAGE.all, key, signal)]]
+      : [
+          ["home", () => fetchSection(query, idsFor(field), since, true, PER_PAGE.home, key, signal)],
+          ["neighbors", () => fetchSection(query, idsExcept(field), since, true, PER_PAGE.neighbors, key, signal)],
+        ];
+    jobs.push(["workingPapers", () => fetchSection(query, CFG.workingPapers.ids, since, false, PER_PAGE.workingPapers, key, signal)]);
     if (SSRN) jobs.push(["ssrn", () => fetchSsrn(query, since, key, signal)]);
     const settled = await Promise.allSettled(jobs.map(([, run]) => run()));
     if (signal.aborted) return;
@@ -516,11 +522,16 @@
 
     // OpenAlex busy, down or out of free searches: search the same journals (and NBER) on Crossref
     // instead, so the page still shows papers. SSRN has no backup (its author check needs OpenAlex).
-    const homeIssns = issnsFor([field]);
-    const otherIssns = issnsFor(fieldIds.filter((f) => f !== field));
     const backups = [];
-    if (sections.home.error && homeIssns.length) backups.push(["home", { issns: homeIssns }, PER_PAGE.home]);
-    if (sections.neighbors.error && otherIssns.length) backups.push(["neighbors", { issns: otherIssns }, PER_PAGE.neighbors]);
+    const addBackup = (name, issns) => {
+      if (sections[name].error && issns.length) backups.push([name, { issns }, PER_PAGE[name]]);
+    };
+    if (allFields) {
+      addBackup("all", issnsFor(fieldIds));
+    } else {
+      addBackup("home", issnsFor([field]));
+      addBackup("neighbors", issnsFor(fieldIds.filter((f) => f !== field)));
+    }
     if (sections.workingPapers.error && CFG.workingPapers.doiPrefix) {
       backups.push(["workingPapers", { prefix: CFG.workingPapers.doiPrefix }, PER_PAGE.workingPapers]);
     }
@@ -573,7 +584,8 @@
     const p = new URLSearchParams(location.search);
     const q = (p.get("q") || "").trim().slice(0, 200);
     if (!q) return null;
-    const field = CFG.fields[p.get("field")] ? p.get("field") : fieldIds[0];
+    const f = p.get("field");
+    const field = f === ALL || fieldIds.includes(f) ? f : ALL;
     const months = MONTH_OPTIONS.includes(p.get("months")) ? Number(p.get("months")) : 12;
     return { topic: q, field, months };
   }
@@ -835,7 +847,8 @@
   function render() {
     const d = current;
     if (!d) return;
-    const homeField = CFG.fields[d.field] || CFG.fields[fieldIds[0]];
+    const allFields = d.field === ALL;
+    const homeField = allFields ? null : CFG.fields[d.field] || CFG.fields[fieldIds[0]];
     const patterns = termPatterns(d.query);
 
     // Same paper in two lists (e.g. NBER version and journal version): keep the first.
@@ -856,8 +869,9 @@
       return tagged;
     };
 
-    const home = prepare(d.sections.home || { papers: [] });
-    const neighbors = prepare(d.sections.neighbors || { papers: [] });
+    const everyField = allFields ? prepare(d.sections.all || { papers: [] }) : [];
+    const home = allFields ? [] : prepare(d.sections.home || { papers: [] });
+    const neighbors = allFields ? [] : prepare(d.sections.neighbors || { papers: [] });
     const nber = prepare(d.sections.workingPapers || { papers: [] });
     const ssrn = prepare(d.sections.ssrn || { papers: [] });
     const wps = mergeWorkingPapers(nber, ssrn);
@@ -912,35 +926,57 @@
       els.note.hidden = true;
     }
 
-    // Field mix for the neighboring-fields section.
-    const mix = new Map();
-    neighbors.forEach(({ p }) => mix.set(p.field, (mix.get(p.field) || 0) + 1));
-    const mixChips = [...mix.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .map(([fid, n]) => el("span", { class: "badge", "data-field": fid }, `${shortName(fid)} · ${n}`));
+    // How many papers each field contributed, shown as chips above a list that spans fields.
+    const fieldMix = (items, label) => {
+      const mix = new Map();
+      items.forEach(({ p }) => mix.set(p.field, (mix.get(p.field) || 0) + 1));
+      const chips = [...mix.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .map(([fid, n]) => el("span", { class: "badge", "data-field": fid }, `${shortName(fid)} · ${n}`));
+      return chips.length ? el("div", { class: "mix", "aria-label": label }, chips) : null;
+    };
+
+    const journalSections = allFields
+      ? [
+          renderSection({
+            id: "all",
+            dotField: null,
+            title: "From all fields",
+            sub: `${totalJournals} top journals across ${fieldIds.length} fields`,
+            result: d.sections.all,
+            items: everyField,
+            showField: true,
+            extra: fieldMix(everyField, "Fields found"),
+            limit: 10,
+            empty: "No matches in the listed journals in this window. Try broader keywords or a longer time window.",
+          }),
+        ]
+      : [
+          renderSection({
+            id: "home",
+            dotField: d.field,
+            title: `From your field: ${homeField.short}`,
+            sub: `${homeField.journals.length} top ${homeField.short} journals`,
+            result: d.sections.home,
+            items: home,
+            showField: false,
+            empty: `No matches in ${homeField.short} journals in this window. Try broader keywords or a longer time window. The neighboring fields below may still have work on it.`,
+          }),
+          renderSection({
+            id: "neighbors",
+            dotField: null,
+            title: "From neighboring fields",
+            sub: "Other fields' top journals that publish on this topic",
+            result: d.sections.neighbors,
+            items: neighbors,
+            showField: true,
+            extra: fieldMix(neighbors, "Neighboring fields found"),
+            empty: "No matches in the other fields' journals. This topic looks specific to your field.",
+          }),
+        ];
 
     els.sections.replaceChildren(
-      renderSection({
-        id: "home",
-        dotField: d.field,
-        title: `From your field: ${homeField.short}`,
-        sub: `${homeField.journals.length} top ${homeField.short} journals`,
-        result: d.sections.home,
-        items: home,
-        showField: false,
-        empty: `No matches in ${homeField.short} journals in this window. Try broader keywords or a longer time window. The neighboring fields below may still have work on it.`,
-      }),
-      renderSection({
-        id: "neighbors",
-        dotField: null,
-        title: "From neighboring fields",
-        sub: "Other fields' top journals that publish on this topic",
-        result: d.sections.neighbors,
-        items: neighbors,
-        showField: true,
-        extra: mixChips.length ? el("div", { class: "mix", "aria-label": "Neighboring fields found" }, mixChips) : null,
-        empty: "No matches in the other fields' journals. This topic looks specific to your field.",
-      }),
+      ...journalSections,
       renderSection({
         id: "working-papers",
         dotField: "nber",
@@ -1144,6 +1180,7 @@
   // ---------- static parts ----------
   function renderFieldSelect() {
     els.field.replaceChildren(
+      el("option", { value: ALL }, "All fields"),
       ...CFG.groups.map((g) =>
         el("optgroup", { label: g.label }, g.fields.map((fid) => el("option", { value: fid }, CFG.fields[fid].name)))
       )

@@ -6,24 +6,26 @@ New papers from the top journals in **your** field, plus the neighboring fields 
 
 ![Research Radar showing new finance papers on climate risk](docs/screenshot.png)
 
-Research Radar is a small web app for researchers and policy students working in business (accounting, finance) and public policy and economics. Type a topic, pick your home field, and it shows three lists:
+Research Radar is a small web app for researchers and policy students working in business (accounting, finance) and public policy and economics. Type a topic, pick your home field, and it shows four lists:
 
 1. **From your field**: the best matches in your field's top journals.
 2. **From neighboring fields**: matches in the other fields' top journals. The topic decides which fields appear, so the "spillover" changes from topic to topic.
 3. **New working papers**: the newest NBER and SSRN working papers on the topic, which often circulate long before the journal version. SSRN papers are shown only if at least one author has published in the listed journals.
 4. **Shared on Bluesky**: links (news reports, papers, policy reports) that people shared in public Bluesky posts about the topic over the last 30 days, ranked by how many accounts shared them.
 
+Or choose **All fields** (the default) to skip the home field: lists 1 and 2 become a single list, **From all fields**, which searches every field's journals together and labels each paper with its field.
+
 ## Try it
 
 - Click a sample topic: *AI & the workforce*, *Climate risk*, *Tax evasion* or *Administrative burden*. Samples load instantly from saved results.
-- Or type a few keywords (for example `ESG disclosure`), choose your field and a time window, and press **Scan** for a live search.
+- Or type a few keywords (for example `ESG disclosure`), choose your field (or *All fields*) and a time window, and press **Scan** for a live search.
 - Links are shareable: the address bar keeps your topic, field and time window.
 
 ## How it works
 
 - **Data:** the free, open [OpenAlex](https://openalex.org) API (CC0 data), called directly from the browser, plus Crossref for SSRN abstracts and as a backup. There is no server and no account. The only things stored are a short-lived search cache and an optional API key, both in your own browser.
 - **Quality control:** each field has a short list of top journals (`journals.js`). Limiting the search to these journals is the main quality filter; an open OpenAlex search returns many papers from low-quality outlets.
-- **Searches per scan:** your field's journals, all other fields' journals, NBER working papers, and SSRN.
+- **Searches per scan:** your field's journals, all other fields' journals, NBER working papers, and SSRN. With *All fields*, the first two are a single search across every journal.
 - **SSRN quality filter:** SSRN has no quality screen, so Research Radar takes the 50 best SSRN keyword matches, keeps those that appeared inside your time window, and then keeps only papers with at least one author who has published in the listed journals ("trusted authors", the counterpart of the trusted journals). This costs one small extra lookup.
 - **SSRN abstracts:** OpenAlex doesn't carry them, but SSRN deposits them with [Crossref](https://www.crossref.org), whose open API allows calls from web pages. Research Radar fetches them in one batch request. (SSRN's own site blocks automated access, and Research Radar never contacts it.)
 - **Bluesky:** one call to Bluesky's public search (no key needed) for the 100 top posts of the last 30 days that mention the topic. Only posts with a link count; GIF, video, music, social-media and shortened links are ignored. Posts are grouped by the page they link to, each account counts once per link, and links are ranked by how many accounts shared them. Links to known news, research and policy sites (any `.gov` site counts as policy) are labeled and shown first; the rest are folded. Only links and counts are shown, never account names or post text. The site lists are in `journals.js`.
